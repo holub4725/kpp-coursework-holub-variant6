@@ -37,8 +37,15 @@ public class DefectService {
         }
         validate(d);
         requireLocation(d.getLocationId());
-        String state = (d.getState() == null || d.getState().isBlank()) ? old.getState() : d.getState();
-        dao.update(buildDefect(d.getId(), d.getLocationId(), d.getDescription(), state, d.getF1(), d.getF2(), d.getF3()));
+
+        String targetStateStr = (d.getState() == null || d.getState().isBlank()) ? old.getState() : d.getState().trim();
+        DefectState oldState = parseState(old.getState());
+        DefectState nextState = parseState(targetStateStr);
+        if (oldState != nextState && !isAllowedTransition(oldState, nextState)) {
+            throw new IllegalArgumentException("Недопустимий перехід стану: " + oldState + " -> " + nextState);
+        }
+
+        dao.update(buildDefect(d.getId(), d.getLocationId(), d.getDescription(), nextState.name(), d.getF1(), d.getF2(), d.getF3()));
         LOG.info("Дефект оновлено");
     }
 
@@ -93,9 +100,12 @@ public class DefectService {
         }
     }
 
-    private static void validate(Defect d) {
+    public static void validate(Defect d) {
         if (d == null || d.getLocationId() <= 0 || d.getDescription() == null || d.getDescription().isBlank()) {
             throw new IllegalArgumentException("Дані дефекту некоректні");
+        }
+        if (d.getState() != null && !d.getState().isBlank()) {
+            parseState(d.getState().trim());
         }
         if (d.getF1() < 0 || d.getF1() > 100 ||
                 d.getF2() < 0 || d.getF2() > 100 ||

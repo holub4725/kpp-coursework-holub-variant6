@@ -3,29 +3,41 @@ package ua.edu.nupp.kpp.client;
 import javafx.application.Application;
 import javafx.collections.FXCollections;
 import javafx.geometry.Insets;
+import javafx.geometry.Pos;
+import javafx.scene.Node;
 import javafx.scene.Scene;
 import javafx.scene.control.*;
 import javafx.scene.layout.*;
-import java.nio.file.Path;
 import javafx.stage.Stage;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.LocalTime;
 import java.util.List;
+import java.util.logging.Level;
 import java.util.logging.Logger;
-
-import javafx.scene.Node;
 
 public class MainApp extends Application {
     private static final Logger LOG = Logger.getLogger(MainApp.class.getName());
     private final HttpRoadDefectsClient api = new HttpRoadDefectsClient();
+
     private final TableView<Location> locations = new TableView<>();
     private final TableView<Defect> defects = new TableView<>();
     private final TableView<WorkOrder> workOrders = new TableView<>();
     private final TableView<Crew> crews = new TableView<>();
 
-    @Override public void start(Stage stage) {
+    private final Label locationsStatus = new Label("Оновлення ще не виконувалось");
+    private final Label defectsRefreshResult = new Label("Оновлення ще не виконувалось");
+    private final Label workOrdersStatus = new Label("Оновлення ще не виконувалось");
+    private final Label crewsStatus = new Label("Оновлення ще не виконувалось");
+
+    private final ProgressBar importProgress = new ProgressBar(0);
+    private final Label importStatus = new Label("CSV не імпортовано");
+
+    @Override
+    public void start(Stage stage) {
         TabPane tabs = new TabPane(
                 new Tab("Локації", locationPane()),
                 new Tab("Дефекти", defectPane()),
@@ -33,11 +45,13 @@ public class MainApp extends Application {
                 new Tab("Бригади", crewPane())
         );
         tabs.getTabs().forEach(t -> t.setClosable(false));
-        stage.setScene(new Scene(tabs, 1050, 650));
+        stage.setScene(new Scene(tabs, 1100, 660));
         stage.setTitle("Моніторинг дефектів дорожньої інфраструктури");
         stage.show();
         refreshAll();
     }
+
+    @SuppressWarnings("unused")
     private int importDefects() throws IOException {
         Path file = Path.of("sample-data", "defects.csv");
         List<String> lines = Files.readAllLines(file, StandardCharsets.UTF_8);
@@ -72,47 +86,58 @@ public class MainApp extends Application {
                 col("Назва", "name"),
                 col("Район", "district")
         );
-        TextField code = new TextField(), name = new TextField(), district = new TextField();
-        Button add = new Button("Додати"), update = new Button("Змінити"), delete = new Button("Видалити"), refresh = new Button("Оновити"), importCsv = new Button("Імпорт CSV");
+
+        TextField code = new TextField();
+        TextField name = new TextField();
+        TextField district = new TextField();
+
+        Button add = new Button("Додати");
+        Button update = new Button("Змінити");
+        Button delete = new Button("Видалити");
+        Button refresh = new Button("Оновити");
 
         add.setOnAction(e -> safe(() -> {
-            api.addLocation(new Location(null, code.getText(), name.getText(), district.getText()));
+            api.addLocation(new Location(null, code.getText().trim(), name.getText().trim(), district.getText().trim()));
             refreshLocations();
         }));
 
         update.setOnAction(e -> safe(() -> {
             Location l = selected(locations);
-            l.setCode(code.getText());
-            l.setName(name.getText());
-            l.setDistrict(district.getText());
+            l.setCode(code.getText().trim());
+            l.setName(name.getText().trim());
+            l.setDistrict(district.getText().trim());
             api.updateLocation(l);
             refreshLocations();
         }));
 
         delete.setOnAction(e -> safe(() -> {
             api.deleteLocation(selected(locations).getId());
-            refreshAll();
+            refreshLocations();
         }));
 
         refresh.setOnAction(e -> refreshLocations());
 
         locations.getSelectionModel().selectedItemProperty().addListener((o, a, l) -> {
             if (l != null) {
-                code.setText(l.getCode());
-                name.setText(l.getName());
-                district.setText(l.getDistrict());
+                code.setText(nullToEmpty(l.getCode()));
+                name.setText(nullToEmpty(l.getName()));
+                district.setText(nullToEmpty(l.getDistrict()));
             }
         });
 
-        return layout(locations, new VBox(8,
+        VBox tableBox = new VBox(8, locations, locationsStatus);
+        VBox.setVgrow(locations, Priority.ALWAYS);
+
+        VBox form = new VBox(8,
                 new Label("Код"), code,
                 new Label("Назва"), name,
                 new Label("Район"), district,
-                new HBox(8, add, update, delete, refresh)
-        ));
+                buttonRow(add, update, delete, refresh)
+        );
+
+        return layout(tableBox, form);
     }
-    private final ProgressBar importProgress = new ProgressBar(0);
-    private final Label importStatus = new Label("");
+
     private Pane defectPane() {
         defects.getColumns().setAll(
                 col("ID", "id"),
@@ -124,26 +149,71 @@ public class MainApp extends Application {
                 col("F3", "f3"),
                 col("Індекс", "integralIndex")
         );
-        TextField locationId = new TextField(), description = new TextField(), state = new TextField(),
-                f1 = new TextField(), f2 = new TextField(), f3 = new TextField(), integralIndex = new TextField();
-        Button add = new Button("Додати"), update = new Button("Змінити"), delete = new Button("Видалити"), refresh = new Button("Оновити"), importCsv = new Button("Імпорт CSV");;
 
-        importCsv.setOnAction(e -> safe(() -> {
-            try {
-                importProgress.setProgress(0.2);
-                importStatus.setText("Імпорт...");
-                int count = importDefects();
+        TextField locationId = new TextField();
+        TextField description = new TextField();
+        TextField state = new TextField();
+        TextField f1 = new TextField();
+        TextField f2 = new TextField();
+        TextField f3 = new TextField();
+        TextField integralIndex = new TextField();
+
+        Button add = new Button("Додати");
+        Button update = new Button("Змінити");
+        Button delete = new Button("Видалити");
+        Button refresh = new Button("Оновити");
+        Button importCsv = new Button("Імпортувати CSV");
+
+        importCsv.setOnAction(e -> {
+            importCsv.setDisable(true);
+            ImportDefectsTask task = new ImportDefectsTask(
+                    Path.of("sample-data", "defects.csv"), api);
+
+            importProgress.progressProperty().unbind();
+            importStatus.textProperty().unbind();
+            importProgress.progressProperty().bind(task.progressProperty());
+            importStatus.textProperty().bind(task.messageProperty());
+
+            task.setOnSucceeded(ev -> {
+                importProgress.progressProperty().unbind();
+                importStatus.textProperty().unbind();
+                int count = task.getValue() == null ? 0 : task.getValue();
                 importProgress.setProgress(1.0);
                 importStatus.setText("Готово. Імпортовано: " + count);
+                importCsv.setDisable(false);
                 refreshDefects();
-            } catch (IOException ex) {
-                throw new RuntimeException("Помилка читання CSV: " + ex.getMessage(), ex);
-            }
-        }));
+            });
+
+            task.setOnFailed(ev -> {
+                importProgress.progressProperty().unbind();
+                importStatus.textProperty().unbind();
+                importCsv.setDisable(false);
+                Throwable ex = task.getException();
+                String msg = (ex == null || ex.getMessage() == null || ex.getMessage().isBlank())
+                        ? "Помилка під час імпорту CSV"
+                        : ex.getMessage();
+                importStatus.setText("Помилка імпорту: " + msg);
+                LOG.log(Level.WARNING, "Помилка фонового CSV-імпорту", ex);
+                showError(ex);
+            });
+
+            task.setOnCancelled(ev -> {
+                importProgress.progressProperty().unbind();
+                importStatus.textProperty().unbind();
+                importCsv.setDisable(false);
+                importStatus.setText("Імпорт скасовано; частина записів могла бути збережена");
+            });
+
+            Thread worker = new Thread(task, "csv-import-defects");
+            worker.setDaemon(true);
+            worker.start();
+        });
 
         importProgress.setMaxWidth(Double.MAX_VALUE);
-        HBox statusBar = new HBox(10, importProgress, importStatus);
+        HBox statusBar = new HBox(10, importProgress, importStatus, defectsRefreshResult);
+        statusBar.setAlignment(Pos.CENTER_LEFT);
         HBox.setHgrow(importProgress, Priority.ALWAYS);
+
         VBox tableBox = new VBox(8, defects, statusBar);
         VBox.setVgrow(defects, Priority.ALWAYS);
 
@@ -151,29 +221,31 @@ public class MainApp extends Application {
             api.addDefect(readDefect(null, locationId, description, state, f1, f2, f3, integralIndex));
             refreshDefects();
         }));
+
         update.setOnAction(e -> safe(() -> {
             Defect d = selected(defects);
             api.updateDefect(readDefect(d.getId(), locationId, description, state, f1, f2, f3, integralIndex));
             refreshDefects();
         }));
+
         delete.setOnAction(e -> safe(() -> {
             api.deleteDefect(selected(defects).getId());
-            refreshAll();
+            refreshDefects();
         }));
+
         refresh.setOnAction(e -> refreshDefects());
 
         defects.getSelectionModel().selectedItemProperty().addListener((o, a, d) -> {
             if (d != null) {
-                locationId.setText("" + d.getLocationId());
-                description.setText(d.getDescription());
-                state.setText(d.getState());
-                f1.setText("" + d.getF1());
-                f2.setText("" + d.getF2());
-                f3.setText("" + d.getF3());
-                integralIndex.setText("" + d.getIntegralIndex());
+                locationId.setText(String.valueOf(d.getLocationId()));
+                description.setText(nullToEmpty(d.getDescription()));
+                state.setText(nullToEmpty(d.getState()));
+                f1.setText(String.valueOf(d.getF1()));
+                f2.setText(String.valueOf(d.getF2()));
+                f3.setText(String.valueOf(d.getF3()));
+                integralIndex.setText(String.valueOf(d.getIntegralIndex()));
             }
         });
-
 
         VBox form = new VBox(6,
                 new Label("ID ділянки"), locationId,
@@ -183,7 +255,7 @@ public class MainApp extends Application {
                 new Label("F2"), f2,
                 new Label("F3"), f3,
                 new Label("Інтегральний індекс"), integralIndex,
-                new HBox(8, add, update, delete, refresh, importCsv)
+                buttonRow(add, update, delete, refresh, importCsv)
         );
         return layout(tableBox, form);
     }
@@ -196,40 +268,73 @@ public class MainApp extends Application {
                 col("Опис", "description"),
                 col("Дата", "plannedDate")
         );
-        TextField defectId = new TextField(), crewId = new TextField(), description = new TextField(), plannedDate = new TextField();
-        Button add = new Button("Додати"), update = new Button("Змінити"), delete = new Button("Видалити"), refresh = new Button("Оновити");
+
+        TextField defectId = new TextField();
+        TextField crewId = new TextField();
+        TextField description = new TextField();
+        TextField plannedDate = new TextField();
+        plannedDate.setPromptText("2026-12-20");
+
+        Button add = new Button("Додати");
+        Button update = new Button("Змінити");
+        Button delete = new Button("Видалити");
+        Button refresh = new Button("Оновити");
 
         add.setOnAction(e -> safe(() -> {
-            api.addWorkOrder(new WorkOrder(null, Long.parseLong(defectId.getText()), Long.parseLong(crewId.getText()), description.getText(), plannedDate.getText()));
+            long dId = parseLongField(defectId, "ID дефекту");
+            long cId = parseLongField(crewId, "ID бригади");
+            String desc = requireNonBlank(description.getText(), "Опис");
+            String date = requireDateIso(plannedDate.getText(), "Дата YYYY-MM-DD");
+            api.addWorkOrder(new WorkOrder(null, dId, cId, desc, date));
             refreshWorkOrders();
         }));
+
         update.setOnAction(e -> safe(() -> {
             WorkOrder w = selected(workOrders);
-            api.updateWorkOrder(new WorkOrder(w.getId(), Long.parseLong(defectId.getText()), Long.parseLong(crewId.getText()), description.getText(), plannedDate.getText()));
+            long dId = parseLongField(defectId, "ID дефекту");
+            long cId = parseLongField(crewId, "ID бригади");
+            String desc = requireNonBlank(description.getText(), "Опис");
+            String date = requireDateIso(plannedDate.getText(), "Дата YYYY-MM-DD");
+            api.updateWorkOrder(new WorkOrder(w.getId(), dId, cId, desc, date));
             refreshWorkOrders();
         }));
+
         delete.setOnAction(e -> safe(() -> {
             api.deleteWorkOrder(selected(workOrders).getId());
-            refreshAll();
+            refreshWorkOrders();
         }));
+
         refresh.setOnAction(e -> refreshWorkOrders());
 
         workOrders.getSelectionModel().selectedItemProperty().addListener((o, a, w) -> {
             if (w != null) {
-                defectId.setText("" + w.getDefectId());
-                crewId.setText("" + w.getCrewId());
-                description.setText(w.getDescription());
-                plannedDate.setText(w.getPlannedDate());
+                defectId.setText(String.valueOf(w.getDefectId()));
+                crewId.setText(String.valueOf(w.getCrewId()));
+                description.setText(nullToEmpty(w.getDescription()));
+                plannedDate.setText(nullToEmpty(w.getPlannedDate()));
             }
         });
 
-        return layout(workOrders, new VBox(8,
+        VBox tableBox = new VBox(8, workOrders, workOrdersStatus);
+        VBox.setVgrow(workOrders, Priority.ALWAYS);
+
+        VBox form = new VBox(8,
                 new Label("ID дефекту"), defectId,
                 new Label("ID бригади"), crewId,
                 new Label("Опис"), description,
                 new Label("Дата YYYY-MM-DD"), plannedDate,
-                new HBox(8, add, update, delete, refresh)
-        ));
+                buttonRow(add, update, delete, refresh)
+        );
+
+        return layout(tableBox, form);
+    }
+
+    private String requireDateIso(String text, String s) {
+        return null;
+    }
+
+    private String requireNonBlank(String text, String опис) {
+        return null;
     }
 
     private Pane crewPane() {
@@ -239,52 +344,118 @@ public class MainApp extends Application {
                 col("Назва", "name"),
                 col("Кількість осіб", "membersCount")
         );
-        TextField code = new TextField(), name = new TextField(), membersCount = new TextField();
-        Button add = new Button("Додати"), update = new Button("Змінити"), delete = new Button("Видалити"), refresh = new Button("Оновити");
+
+        TextField code = new TextField();
+        TextField name = new TextField();
+        TextField membersCount = new TextField();
+
+        Button add = new Button("Додати");
+        Button update = new Button("Змінити");
+        Button delete = new Button("Видалити");
+        Button refresh = new Button("Оновити");
 
         add.setOnAction(e -> safe(() -> {
-            api.addCrew(new Crew(null, code.getText(), name.getText(), Integer.parseInt(membersCount.getText())));
+            String c = requireNonBlank(code.getText(), "Код");
+            String n = requireNonBlank(name.getText(), "Назва");
+            int count = parseIntField(membersCount, "Кількість осіб");
+            if (count <= 0) {
+                throw new IllegalArgumentException("Кількість осіб має бути більшою за 0");
+            }
+            api.addCrew(new Crew(null, c, n, count));
             refreshCrews();
         }));
+
         update.setOnAction(e -> safe(() -> {
-            Crew c = selected(crews);
-            api.updateCrew(new Crew(c.getId(), code.getText(), name.getText(), Integer.parseInt(membersCount.getText())));
+            Crew selectedCrew = selected(crews);
+            String c = requireNonBlank(code.getText(), "Код");
+            String n = requireNonBlank(name.getText(), "Назва");
+            int count = parseIntField(membersCount, "Кількість осіб");
+            if (count <= 0) {
+                throw new IllegalArgumentException("Кількість осіб має бути більшою за 0");
+            }
+            api.updateCrew(new Crew(selectedCrew.getId(), c, n, count));
             refreshCrews();
         }));
+
         delete.setOnAction(e -> safe(() -> {
             api.deleteCrew(selected(crews).getId());
-            refreshAll();
+            refreshCrews();
         }));
+
         refresh.setOnAction(e -> refreshCrews());
 
         crews.getSelectionModel().selectedItemProperty().addListener((o, a, c) -> {
             if (c != null) {
-                code.setText(c.getCode());
-                name.setText(c.getName());
-                membersCount.setText("" + c.getMembersCount());
+                code.setText(nullToEmpty(c.getCode()));
+                name.setText(nullToEmpty(c.getName()));
+                membersCount.setText(String.valueOf(c.getMembersCount()));
             }
         });
 
-        return layout(crews, new VBox(8,
+        VBox tableBox = new VBox(8, crews, crewsStatus);
+        VBox.setVgrow(crews, Priority.ALWAYS);
+
+        VBox form = new VBox(8,
                 new Label("Код"), code,
                 new Label("Назва"), name,
                 new Label("Кількість осіб"), membersCount,
-                new HBox(8, add, update, delete, refresh)
-        ));
+                buttonRow(add, update, delete, refresh)
+        );
+
+        return layout(tableBox, form);
     }
 
     private Defect readDefect(Long id, TextField locationId, TextField description, TextField state,
                               TextField f1, TextField f2, TextField f3, TextField integralIndex) {
+        double idx = integralIndex.getText() == null || integralIndex.getText().trim().isEmpty()
+                ? 0.0
+                : parseDoubleField(integralIndex, "Інтегральний індекс");
         return new Defect(
                 id,
-                Long.parseLong(locationId.getText()),
-                description.getText(),
-                state.getText(),
-                Double.parseDouble(f1.getText()),
-                Double.parseDouble(f2.getText()),
-                Double.parseDouble(f3.getText()),
-                Double.parseDouble(integralIndex.getText())
+                parseLongField(locationId, "ID ділянки"),
+                description.getText().trim(),
+                state.getText().trim(),
+                parseDoubleField(f1, "F1"),
+                parseDoubleField(f2, "F2"),
+                parseDoubleField(f3, "F3"),
+                idx
         );
+    }
+
+    private long parseLongField(TextField field, String label) {
+        String raw = field.getText() == null ? "" : field.getText().trim();
+        if (raw.isEmpty()) {
+            throw new IllegalArgumentException("Заповніть поле: " + label);
+        }
+        try {
+            return Long.parseLong(raw);
+        } catch (NumberFormatException ex) {
+            throw new IllegalArgumentException("Некоректне ціле число у полі «" + label + "»: " + raw);
+        }
+    }
+
+    private int parseIntField(TextField field, String label) {
+        String raw = field.getText() == null ? "" : field.getText().trim();
+        if (raw.isEmpty()) {
+            throw new IllegalArgumentException("Заповніть поле: " + label);
+        }
+        try {
+            return Integer.parseInt(raw);
+        } catch (NumberFormatException ex) {
+            throw new IllegalArgumentException("Некоректне ціле число у полі «" + label + "»: " + raw);
+        }
+    }
+
+    private double parseDoubleField(TextField field, String label) {
+        String raw = field.getText() == null ? "" : field.getText().trim().replace(',', '.');
+        if (raw.isEmpty()) {
+            throw new IllegalArgumentException("Заповніть поле: " + label);
+        }
+        try {
+            return Double.parseDouble(raw);
+        } catch (NumberFormatException ex) {
+            throw new IllegalArgumentException("Некоректне число у полі «" + label + "»: " + raw);
+        }
     }
 
     private void refreshAll() {
@@ -294,25 +465,59 @@ public class MainApp extends Application {
         refreshCrews();
     }
 
+    private <T> void updateTableWithStatus(TableView<T> table, Label statusLabel, List<T> items) {
+        int beforeCount = table.getItems() == null ? 0 : table.getItems().size();
+        table.setItems(FXCollections.observableArrayList(items));
+        int diff = items.size() - beforeCount;
+        String diffText = diff > 0 ? ("+" + diff + " нових")
+                : (diff < 0 ? (diff + " видалено") : "0 змін");
+        String time = LocalTime.now().withNano(0).toString();
+        statusLabel.setText("Оновлено [" + time + "]: всього " + items.size() + " (" + diffText + ")");
+    }
+
     private void refreshLocations() {
-        safe(() -> locations.setItems(FXCollections.observableArrayList(api.getLocations())));
+        try {
+            updateTableWithStatus(locations, locationsStatus, api.getLocations());
+        } catch (Exception e) {
+            LOG.warning(e.getMessage());
+            locationsStatus.setText("Помилка оновлення [" + LocalTime.now().withNano(0) + "]");
+            showError(e);
+        }
     }
 
     private void refreshDefects() {
-        safe(() -> defects.setItems(FXCollections.observableArrayList(api.getDefects())));
+        try {
+            updateTableWithStatus(defects, defectsRefreshResult, api.getDefects());
+        } catch (Exception e) {
+            LOG.warning(e.getMessage());
+            defectsRefreshResult.setText("Помилка оновлення [" + LocalTime.now().withNano(0) + "]");
+            showError(e);
+        }
     }
 
     private void refreshWorkOrders() {
-        safe(() -> workOrders.setItems(FXCollections.observableArrayList(api.getWorkOrders())));
+        try {
+            updateTableWithStatus(workOrders, workOrdersStatus, api.getWorkOrders());
+        } catch (Exception e) {
+            LOG.warning(e.getMessage());
+            workOrdersStatus.setText("Помилка оновлення [" + LocalTime.now().withNano(0) + "]");
+            showError(e);
+        }
     }
 
     private void refreshCrews() {
-        safe(() -> crews.setItems(FXCollections.observableArrayList(api.getCrews())));
+        try {
+            updateTableWithStatus(crews, crewsStatus, api.getCrews());
+        } catch (Exception e) {
+            LOG.warning(e.getMessage());
+            crewsStatus.setText("Помилка оновлення [" + LocalTime.now().withNano(0) + "]");
+            showError(e);
+        }
     }
 
     private <T> T selected(TableView<T> table) {
         T v = table.getSelectionModel().getSelectedItem();
-        if (v == null) throw new IllegalArgumentException("Виберіть запис");
+        if (v == null) throw new IllegalArgumentException("Спочатку виберіть запис у таблиці");
         return v;
     }
 
@@ -326,8 +531,19 @@ public class MainApp extends Application {
     }
 
     private void showError(Throwable e) {
-        Alert d = new Alert(Alert.AlertType.ERROR, e == null ? "Помилка" : e.getMessage(), ButtonType.OK);
+        String msg = (e == null || e.getMessage() == null || e.getMessage().isBlank())
+                ? "Невідома помилка"
+                : e.getMessage();
+        Alert d = new Alert(Alert.AlertType.ERROR, msg, ButtonType.OK);
         d.showAndWait();
+    }
+
+    private FlowPane buttonRow(Button... buttons) {
+        return new FlowPane(8, 8, buttons);
+    }
+
+    private String nullToEmpty(String value) {
+        return value == null ? "" : value;
     }
 
     private Pane layout(Node tableArea, Pane form) {
@@ -337,9 +553,12 @@ public class MainApp extends Application {
         root.setPadding(new Insets(10));
         return root;
     }
-    private <S,T> TableColumn<S,T> col(String title,String property) { TableColumn<S,T> c=new
-            TableColumn<>(title); c.setCellValueFactory(new
-            javafx.scene.control.cell.PropertyValueFactory<>(property)); return c; }
+
+    private <S, T> TableColumn<S, T> col(String title, String property) {
+        TableColumn<S, T> c = new TableColumn<>(title);
+        c.setCellValueFactory(new javafx.scene.control.cell.PropertyValueFactory<>(property));
+        return c;
+    }
 
     public static void main(String[] args) {
         launch(args);

@@ -8,7 +8,6 @@ import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.List;
 
-
 public class HttpRoadDefectsClient {
     private static final String BASE =
             "http://localhost:8080/road-defects-server";
@@ -19,10 +18,17 @@ public class HttpRoadDefectsClient {
         return Arrays.asList(read(get("/locations"), Location[].class));
     }
     public void addLocation(Location l) {
-        post("/locations", "action=add" + "&code=" + enc(l.getCode()) + "&name=" + enc(l.getName()) + "&district=" + enc(l.getDistrict()));
+        post("/locations", "action=add"
+                + "&code=" + enc(l.getCode())
+                + "&name=" + enc(l.getName())
+                + "&district=" + enc(l.getDistrict()));
     }
     public void updateLocation(Location l) {
-        post("/locations", "action=update" + "&id=" + l.getId() + "&code=" + enc(l.getCode()) + "&name=" + enc(l.getName()) + "&district=" + enc(l.getDistrict()));
+        post("/locations", "action=update"
+                + "&id=" + l.getId()
+                + "&code=" + enc(l.getCode())
+                + "&name=" + enc(l.getName())
+                + "&district=" + enc(l.getDistrict()));
     }
     public void deleteLocation(long id) {
         get("/locations?action=delete&id=" + id);
@@ -40,15 +46,18 @@ public class HttpRoadDefectsClient {
     public void deleteDefect(long id) {
         get("/defects?action=delete&id=" + id);
     }
+    public void changeDefectState(long id, DefectState state) {
+        post("/defects", "action=transition&id=" + id + "&state=" + state.name());
+    }
 
     public List<WorkOrder> getWorkOrders() {
         return Arrays.asList(read(get("/work-orders"), WorkOrder[].class));
     }
-    public void addWorkOrder(WorkOrder w) { post("/work-orders", workOrderForm("add", w));
+    public void addWorkOrder(WorkOrder w) {
+        post("/work-orders", workOrderForm("add", w));
     }
-    public void updateWorkOrder(WorkOrder w) { post("/work-orders", workOrderForm("update", w) + "&id=" + w.getId());
-    }
-    public void changeDefectState(long id, DefectState state) { post("/defects", "action=transition&id=" + id + "&state=" + state.name());
+    public void updateWorkOrder(WorkOrder w) {
+        post("/work-orders", workOrderForm("update", w) + "&id=" + w.getId());
     }
     public void deleteWorkOrder(long id) {
         get("/work-orders?action=delete&id=" + id);
@@ -67,7 +76,6 @@ public class HttpRoadDefectsClient {
         get("/crews?action=delete&id=" + id);
     }
 
-
     private String defectForm(String action, Defect d) {
         return "action=" + action
                 + "&locationId=" + d.getLocationId()
@@ -77,14 +85,20 @@ public class HttpRoadDefectsClient {
                 + "&f2=" + d.getF2()
                 + "&f3=" + d.getF3();
     }
+
     private String workOrderForm(String action, WorkOrder w) {
-        return
-                "action=" + action + "&defectId=" + w.getDefectId() + "&crewId=" + w.getCrewId() + "&plannedDate=" + enc(w.getPlannedDate());
+        return "action=" + action
+                + "&defectId=" + w.getDefectId()
+                + "&crewId=" + w.getCrewId()
+                + "&description=" + enc(w.getDescription())
+                + "&plannedDate=" + enc(w.getPlannedDate());
     }
 
     private String crewForm(String action, Crew c) {
-        return
-                "action=" + action + "&name=" + enc(c.getName()) + "&specialization=" + enc(c.getSpecialization()) + "&phone=" + enc(c.getPhone());
+        return "action=" + action
+                + "&code=" + enc(c.getCode())
+                + "&name=" + enc(c.getName())
+                + "&membersCount=" + c.getMembersCount();
     }
 
     private String get(String path) {
@@ -127,5 +141,4 @@ public class HttpRoadDefectsClient {
     private String enc(String s) {
         return URLEncoder.encode(s == null ? "" : s, StandardCharsets.UTF_8);
     }
-
 }
